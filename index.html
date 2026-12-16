@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documento</title>
+<style>
+  :root { --bg:#f3f1ec; --bar:#fff; --text:#222; --muted:#777; --line:#e3e0d8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px; background: var(--bar); border-bottom: 1px solid var(--line);
+  }
+  header h1 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #info { font-size: 13px; color: var(--muted); min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+  button, a.btn {
+    border: 1px solid var(--line); background: #fff; color: inherit; text-decoration: none;
+    border-radius: 8px; padding: 6px 11px; font-size: 14px; line-height: 1; cursor: pointer;
+  }
+  button:hover, a.btn:hover { background: #f7f6f2; }
+  main { padding: 16px; overflow-x: auto; }
+  .page { margin: 0 auto 16px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .page canvas { display: block; width: 100%; height: 100%; }
+  .msg { padding: 60px 16px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="title">Documento</h1>
+  <span id="info"></span>
+  <button id="zoomOut" aria-label="Riduci">−</button>
+  <button id="zoomIn" aria-label="Ingrandisci">+</button>
+  <a class="btn" id="download" download>Scarica</a>
+</header>
+
+<main id="pages"><div class="msg">Caricamento…</div></main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+  // PDF da mostrare: di default "documento.pdf" nella stessa cartella.
+  // Puoi anche aprirne un altro con ?file=nome.pdf
+  const PDF_URL = new URLSearchParams(location.search).get('file') || 'documento.pdf';
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  const container = document.getElementById('pages');
+  const info = document.getElementById('info');
+  const pages = [];
+  let zoom = 1;
+
+  document.getElementById('download').href = PDF_URL;
+  const name = decodeURIComponent(PDF_URL.split('/').pop().replace(/\.pdf$/i, ''));
+  document.getElementById('title').textContent = name;
+  document.title = name;
+
+  const dpr = () => Math.min(window.devicePixelRatio || 1, 2);
+  const baseWidth = () => Math.min(container.clientWidth - 32, 900);
+
+  // Disegna una pagina solo quando è (quasi) visibile → veloce anche con tante pagine
+  async function draw(p) {
+    const cssW = p.div.clientWidth;
+    const key = Math.round(cssW * dpr());
+    if (p.done === key || p.task) return;
+    const viewport = p.page.getViewport({ scale: (cssW / p.w) * dpr() });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    p.task = p.page.render({ canvasContext: canvas.getContext('2d'), viewport });
+    try { await p.task.promise; p.div.replaceChildren(canvas); p.done = key; } catch (e) {}
+    p.task = null;
+    if (p.visible && p.done !== Math.round(p.div.clientWidth * dpr())) draw(p);
+  }
+
+  function layout() {
+    const w = baseWidth() * zoom;
+    for (const p of pages) {
+      p.div.style.width = w + 'px';
+      p.div.style.height = (w * p.h / p.w) + 'px';
+      if (p.visible) draw(p);
+    }
+    updateInfo();
+  }
+
+  function updateInfo() {
+    const line = window.innerHeight / 3;
+    let cur = 1;
+    for (const p of pages) if (p.div.getBoundingClientRect().top < line) cur = p.n;
+    info.textContent = pages.length ? `${cur} / ${pages.length}` : '';
+  }
+
+  const observer = new IntersectionObserver(entries => {
+    for (const e of entries) {
+      const p = pages[e.target.dataset.n - 1];
+      p.visible = e.isIntersecting;
+      if (p.visible) draw(p);
+    }
+  }, { rootMargin: '800px 0px' });
+
+  async function start() {
+    let pdf;
+    try {
+      pdf = await pdfjsLib.getDocument(PDF_URL).promise;
+    } catch (e) {
+      container.innerHTML = `<div class="msg">Non riesco ad aprire il PDF “${PDF_URL}”.</div>`;
+      return;
+    }
+    container.innerHTML = '';
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      const div = document.createElement('div');
+      div.className = 'page';
+      div.dataset.n = i;
+      container.appendChild(div);
+      pages.push({ n: i, page, w: vp.width, h: vp.height, div, done: 0, visible: false });
+    }
+    layout();
+    pages.forEach(p => observer.observe(p.div));
+  }
+
+  document.getElementById('zoomIn').onclick  = () => { zoom = Math.min(zoom + 0.25, 3);   layout(); };
+  document.getElementById('zoomOut').onclick = () => { zoom = Math.max(zoom - 0.25, 0.5); layout(); };
+  window.addEventListener('scroll', updateInfo, { passive: true });
+  let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(layout, 150); });
+
+  start();
+</script>
+</body>
+</html>
